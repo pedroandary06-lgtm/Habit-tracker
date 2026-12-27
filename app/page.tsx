@@ -1,59 +1,96 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { supabase } from "@/lib/supabase";
 
 type Habit = {
   id: number;
   name: string;
   streak: number;
-  completedToday: boolean;
+  completed_today: boolean;
 };
 
-const INITIAL_HABITS: Habit[] = [
-  { id: 1, name: "Drink 2L of water", streak: 5, completedToday: true },
-  { id: 2, name: "Read for 20 minutes", streak: 3, completedToday: false },
-  { id: 3, name: "Workout / Walk 30 mins", streak: 12, completedToday: false },
-];
-
 export default function Home() {
-  const [habits, setHabits] = useState<Habit[]>(INITIAL_HABITS);
+  const [habits, setHabits] = useState<Habit[]>([]);
   const [newHabit, setNewHabit] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
 
-  function addHabit(e: React.FormEvent) {
+  // Load habits from Supabase when the page opens
+  useEffect(() => {
+    fetchHabits();
+  }, []);
+
+  async function fetchHabits() {
+    setLoading(true);
+    setError(null);
+    const { data, error } = await supabase
+      .from("habits")
+      .select("*")
+      .order("id", { ascending: false });
+
+    if (error) {
+      setError(error.message);
+    } else if (data) {
+      setHabits(data);
+    }
+    setLoading(false);
+  }
+
+  async function addHabit(e: React.FormEvent) {
     e.preventDefault();
     const trimmed = newHabit.trim();
     if (!trimmed) return;
 
-    const habit: Habit = {
-      id: Date.now(),
-      name: trimmed,
-      streak: 0,
-      completedToday: false,
-    };
+    const { data, error } = await supabase
+      .from("habits")
+      .insert([{ name: trimmed, streak: 0, completed_today: false }])
+      .select()
+      .single();
 
-    setHabits([habit, ...habits]);
-    setNewHabit("");
+    if (error) {
+      setError(error.message);
+    } else if (data) {
+      setHabits([data, ...habits]);
+      setNewHabit("");
+    }
   }
 
-  function toggleHabit(id: number) {
-    setHabits(
-      habits.map((habit) => {
-        if (habit.id !== id) return habit;
-        const nowCompleted = !habit.completedToday;
-        return {
-          ...habit,
-          completedToday: nowCompleted,
-          streak: nowCompleted ? habit.streak + 1 : Math.max(0, habit.streak - 1),
-        };
-      })
-    );
+  async function toggleHabit(habit: Habit) {
+    const nowCompleted = !habit.completed_today;
+    const newStreak = nowCompleted
+      ? habit.streak + 1
+      : Math.max(0, habit.streak - 1);
+
+    const { error } = await supabase
+      .from("habits")
+      .update({ completed_today: nowCompleted, streak: newStreak })
+      .eq("id", habit.id);
+
+    if (error) {
+      setError(error.message);
+    } else {
+      setHabits(
+        habits.map((h) =>
+          h.id === habit.id
+            ? { ...h, completed_today: nowCompleted, streak: newStreak }
+            : h
+        )
+      );
+    }
   }
 
-  function deleteHabit(id: number) {
-    setHabits(habits.filter((habit) => habit.id !== id));
+  async function deleteHabit(id: number) {
+    const { error } = await supabase.from("habits").delete().eq("id", id);
+
+    if (error) {
+      setError(error.message);
+    } else {
+      setHabits(habits.filter((h) => h.id !== id));
+    }
   }
 
-  const completedCount = habits.filter((h) => h.completedToday).length;
+  const completedCount = habits.filter((h) => h.completed_today).length;
   const bestStreak = habits.reduce((max, h) => Math.max(max, h.streak), 0);
 
   return (
@@ -66,6 +103,13 @@ export default function Home() {
             Build consistency one day at a time.
           </p>
         </header>
+
+        {/* Error Banner */}
+        {error && (
+          <div className="rounded-lg border border-red-500/40 bg-red-500/10 p-3 text-sm text-red-300">
+            Database error: {error}
+          </div>
+        )}
 
         {/* Stats Row */}
         <section className="grid grid-cols-2 gap-4">
@@ -109,7 +153,11 @@ export default function Home() {
 
         {/* Habits List */}
         <section className="space-y-3">
-          {habits.length === 0 ? (
+          {loading ? (
+            <div className="rounded-xl border border-zinc-800 p-8 text-center text-zinc-500 text-sm">
+              Loading habits...
+            </div>
+          ) : habits.length === 0 ? (
             <div className="rounded-xl border border-dashed border-zinc-800 p-8 text-center text-zinc-500 text-sm">
               No habits yet. Add one above to start your streak!
             </div>
@@ -121,21 +169,21 @@ export default function Home() {
               >
                 <div className="flex items-center gap-3 min-w-0">
                   <button
-                    onClick={() => toggleHabit(habit.id)}
+                    onClick={() => toggleHabit(habit)}
                     aria-label={`Toggle ${habit.name}`}
                     className={`h-6 w-6 rounded-full border-2 flex items-center justify-center transition-colors shrink-0 cursor-pointer ${
-                      habit.completedToday
+                      habit.completed_today
                         ? "bg-emerald-500 border-emerald-500 text-zinc-950"
                         : "border-zinc-600 hover:border-emerald-400"
                     }`}
                   >
-                    {habit.completedToday && (
+                    {habit.completed_today && (
                       <span className="text-xs font-bold">✓</span>
                     )}
                   </button>
                   <span
                     className={`text-sm font-medium truncate ${
-                      habit.completedToday
+                      habit.completed_today
                         ? "line-through text-zinc-500"
                         : "text-zinc-100"
                     }`}
